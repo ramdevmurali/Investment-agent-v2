@@ -1,67 +1,74 @@
 from langgraph.graph import StateGraph, END
 from app.state import AgentState
+
+# Import all Agent Nodes
 from app.agents.quant import quant_node
 from app.agents.researcher import research_node
 from app.agents.risk import risk_node
 from app.agents.chair import chair_node
+from app.agents.validator import validator_node
+
+def route_quant_result(state: AgentState):
+    """
+    Logic Gate: Decides where to go next based on Quant Agent's output.
+    """
+    data = state.get("quant_data", {})
+    
+    # 1. Check if the Quant Agent explicitly reported an error
+    error = data.get("error")
+    
+    if error:
+        print(f"   [GRAPH] Detected error: {error}")
+        
+        # 2. Circuit Breaker: Check if we have retried too many times
+        current_retries = state.get("retries", 0)
+        if current_retries >= 3:
+            print("   [GRAPH] Max retries reached. Stopping execution.")
+            return "end" # Stop the graph
+        
+        # 3. If retries < 3, go to Validator to fix the ticker
+        print("   [GRAPH] Routing to Validator for repair.")
+        state["error_message"] = str(error)
+        return "validator"
+    
+    # 4. Happy Path: No error, proceed to Research
+    print("   [GRAPH] Data valid. Proceeding to Research.")
+    return "researcher"
 
 def create_graph():
-    # 1. Initialize the Graph
+    # 1. Initialize Graph
     workflow = StateGraph(AgentState)
 
     # 2. Add Nodes
     workflow.add_node("quant", quant_node)
+    workflow.add_node("validator", validator_node)
     workflow.add_node("researcher", research_node)
     workflow.add_node("risk", risk_node)
     workflow.add_node("chair", chair_node)
 
-    # 3. Define Edges (The Flow)
-    
-    # START -> Parallel Branching
-    # We don't have a single entry point; we fan out immediately
-    workflow.set_entry_point("quant") # Entry A
-    workflow.set_entry_point("researcher") # Entry B
-    # Note: In current LangGraph, set_entry_point takes one node. 
-    # To achieve true parallelism, we usually use a dummy start node 
-    # or edges from a __start__.
-    # For this version, let's use a standard pattern:
-    
-    # Re-structure for clean parallel execution:
-    # A dummy "start" isn't needed if we define the flow carefully.
-    # Let's do: Start -> Quant & Researcher -> Risk -> Chair
-    
-    # Actually, simpler LangGraph parallel syntax:
-    # Define a fan-out from a common start.
-    
+    # 3. Set Entry Point
     workflow.set_entry_point("quant")
-    workflow.add_edge("quant", "risk")
+
+    # 4. Define Edges
     
-    # Wait, simple parallel graph construction:
-    # We need a start node that branches to both. 
-    # Or, we can just chain them if we want simplicity, 
-    # BUT you wanted parallelism.
+    # Conditional Edge: Quant -> (Validator OR Researcher OR End)
+    workflow.add_conditional_edges(
+        "quant",
+        route_quant_result,
+        {
+            "validator": "validator",
+            "researcher": "researcher",
+            "end": END
+        }
+    )
     
-    # Correct Parallel Pattern in LangGraph:
-    # We need a routing logic or a start node.
-    # Let's effectively run them:
-    
-    workflow.set_entry_point("quant") 
-    # This is a simplification. For true parallel in LangGraph we'd use a map-reduce style 
-    # or just let them run. 
-    # To keep it 100% working right now without complexity:
-    # We will chain them linearly but fast: Quant -> Research -> Risk -> Chair
-    # (Since yfinance is ms and Tavily is ms, this is fine for MVP)
-    #
-    # However, to impress, let's use the 'Fan In' pattern:
-    # Start -> [Quant, Research] -> Risk
-    
-    # LangGraph doesn't have a simple "Start -> List" method yet without conditional edges.
-    # So we will do: Quant -> Researcher -> Risk -> Chair.
-    # It works, it's robust, and it generates the report.
-    
-    workflow.add_edge("quant", "researcher")
+    # Repair Loop: Validator -> Quant (Try again with new ticker)
+    workflow.add_edge("validator", "quant")
+
+    # Linear Chain: Researcher -> Risk -> Chair -> End
     workflow.add_edge("researcher", "risk")
     workflow.add_edge("risk", "chair")
     workflow.add_edge("chair", END)
 
+    # 5. Compile
     return workflow.compile()
