@@ -1,0 +1,9 @@
+# Ignore git history
+.git/
+
+# Ignore local environment configs
+.env
+venv/
+__pycache__/
+*.pyc
+.DS_Store

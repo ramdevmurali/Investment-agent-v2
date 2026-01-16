@@ -1,0 +1,14 @@
+services:
+  backend:
+    build: .
+    container_name: investment-backend
+    ports:
+      - "8000:8000"
+    # Inject the .env file variables into the container at runtime
+    env_file:
+      - .env
+    # Mount local code to container for Hot-Reloading (Dev Mode)
+    volumes:
+      - .:/app
+    # Override the default command to enable reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
